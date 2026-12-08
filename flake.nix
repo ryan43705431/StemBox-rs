@@ -1,0 +1,33 @@
+{
+  description = "StemBox-rs 开发环境";
+
+  inputs.nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";
+
+  outputs = { self, nixpkgs }:
+    let
+      system = "x86_64-linux";
+      pkgs = import nixpkgs { inherit system; };
+    in {
+      devShells.${system}.default = pkgs.mkShell {
+        packages = with pkgs; [
+          # Rust / Node
+          pkg-config
+          rustc
+          cargo
+          nodejs
+          pnpm
+
+          # Tauri 在 Linux 上的运行时依赖
+          webkitgtk_4_1        # Tauri v2 默认；若与系统 GNOME 冲突可换 webkitgtk_6_0
+          gtk3
+          libsoup_3
+          librsvg
+          libappindicator-gtk3 # 托盘图标（可选）
+        ];
+
+        shellHook = ''
+          echo "StemBox-rs 开发环境：rustc $(rustc -V | cut -d' ' -f2) / node $(node -v)"
+        '';
+      };
+    };
+}

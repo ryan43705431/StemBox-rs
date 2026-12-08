@@ -1,0 +1,16 @@
+# Rust / Tauri
+node_modules/
+dist/
+src-ui/dist/
+src-tauri/target/
+src-tauri/gen/
+
+# Nix
+.direnv/
+result
+result-*
+
+# 模型与产物
+models/
+*.wav
+*.mp3
