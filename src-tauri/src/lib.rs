@@ -64,13 +64,15 @@ async fn prepare_model(key: String) -> Result<String, String> {
     Ok(path.display().to_string())
 }
 
-/// 启动一次分离（异步返回，进度与结果走事件）
+/// 启动一次分离（异步返回，进度与结果走事件）。
+///
+/// 权重下载走异步运行时（不阻塞任何线程）；真正的推理放在自建线程里跑。
 #[tauri::command]
-fn separate(
+async fn separate(
     input: String,
     output_dir: String,
     model_key: String,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<(), String> {
     let input_path = PathBuf::from(&input);
@@ -79,9 +81,8 @@ fn separate(
     }
     let out_dir = PathBuf::from(&output_dir);
 
-    // 准备权重（可能触发下载；放在后台线程避免卡住 UI）
-    let key = model_key.clone();
-    let weights = match engine::ensure_model_blocking(&key) {
+    // 准备权重（可能触发下载）：await 在 Tauri 运行时上，不阻塞
+    let weights = match engine::ensure_model(&model_key).await {
         Ok(p) => p,
         Err(e) => {
             let _ = app.emit("error", format!("{e:#}"));
@@ -94,6 +95,7 @@ fn separate(
         *guard = Some(cancel.clone());
     }
 
+    let key = model_key.clone();
     let input_for_thread = input_path.clone();
     let out_dir_for_thread = out_dir.clone();
     let app_for_thread = app.clone();
@@ -152,32 +154,43 @@ fn cancel(state: State<AppState>) {
 
 const AUDIO_EXTENSIONS: &[&str] = &["wav", "mp3", "flac", "m4a", "ogg", "aac", "aiff"];
 
-/// 选择输入音频
+/// 选择输入音频。
+///
+/// 注意：`blocking_pick_file` 内部会 run_on_main_thread 再原地等待，
+/// 绝不能在主线程调用（会让 UI 死锁）。因此放到 spawn_blocking 里执行。
 #[tauri::command]
-fn pick_audio(app: AppHandle) -> Result<String, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .add_filter("音频文件", AUDIO_EXTENSIONS)
-        .blocking_pick_file();
-    picked
-        .map(|h| h.into_path().map_err(|e| e.to_string()))
-        .transpose()
-        .map_err(|e| e)?
-        .map(|p| p.display().to_string())
-        .ok_or_else(|| "已取消".to_string())
+async fn pick_audio(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .add_filter("音频文件", AUDIO_EXTENSIONS)
+            .blocking_pick_file();
+        picked
+            .map(|h| h.into_path().map_err(|e| e.to_string()))
+            .transpose()
+            .map_err(|e| e)?
+            .map(|p| p.display().to_string())
+            .ok_or_else(|| "已取消".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 选择输出目录（留空则用输入文件所在目录）
 #[tauri::command]
-fn pick_output_dir(app: AppHandle) -> Result<String, String> {
-    let picked = app.dialog().file().blocking_pick_folder();
-    picked
-        .map(|h| h.into_path().map_err(|e| e.to_string()))
-        .transpose()
-        .map_err(|e| e)?
-        .map(|p| p.display().to_string())
-        .ok_or_else(|| "已取消".to_string())
+async fn pick_output_dir(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app.dialog().file().blocking_pick_folder();
+        picked
+            .map(|h| h.into_path().map_err(|e| e.to_string()))
+            .transpose()
+            .map_err(|e| e)?
+            .map(|p| p.display().to_string())
+            .ok_or_else(|| "已取消".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

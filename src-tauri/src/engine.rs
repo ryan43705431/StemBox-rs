@@ -55,15 +55,6 @@ pub async fn ensure_model(key: &str) -> Result<PathBuf> {
     Ok(out.path)
 }
 
-/// 供同步调用方使用的阻塞版本（内部建一个临时运行时跑下载）
-pub fn ensure_model_blocking(key: &str) -> Result<PathBuf> {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .context("无法创建异步运行时")?;
-    rt.block_on(ensure_model(key))
-}
-
 /// 在调用方线程里执行分离；`cancel` 置位即停止，进度通过 `on_progress` 上报。
 ///
 /// 返回统一命名后的产物：`<音频名>_vocals.wav` / `<音频名>_instrumental.wav`。
