@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_dialog::DialogExt;
 
 /// 跨命令共享的取消标志
 pub struct AppState {
@@ -149,12 +150,50 @@ fn cancel(state: State<AppState>) {
     }
 }
 
+const AUDIO_EXTENSIONS: &[&str] = &["wav", "mp3", "flac", "m4a", "ogg", "aac", "aiff"];
+
+/// 选择输入音频
+#[tauri::command]
+fn pick_audio(app: AppHandle) -> Result<String, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("音频文件", AUDIO_EXTENSIONS)
+        .blocking_pick_file();
+    picked
+        .map(|h| h.into_path().map_err(|e| e.to_string()))
+        .transpose()
+        .map_err(|e| e)?
+        .map(|p| p.display().to_string())
+        .ok_or_else(|| "已取消".to_string())
+}
+
+/// 选择输出目录（留空则用输入文件所在目录）
+#[tauri::command]
+fn pick_output_dir(app: AppHandle) -> Result<String, String> {
+    let picked = app.dialog().file().blocking_pick_folder();
+    picked
+        .map(|h| h.into_path().map_err(|e| e.to_string()))
+        .transpose()
+        .map_err(|e| e)?
+        .map(|p| p.display().to_string())
+        .ok_or_else(|| "已取消".to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
-        .invoke_handler(tauri::generate_handler![models, prepare_model, separate, cancel])
+        .invoke_handler(tauri::generate_handler![
+            models,
+            prepare_model,
+            separate,
+            cancel,
+            pick_audio,
+            pick_output_dir,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
