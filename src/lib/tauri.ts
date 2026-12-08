@@ -53,3 +53,15 @@ export const STAGE_LABELS: Record<string, string> = {
 };
 
 export { listen };
+
+/** 进度事件 */
+export const listenProgress = (cb: (p: Progress) => void) =>
+  listen<Progress>("progress", (e) => cb(e.payload));
+
+/** 完成事件：产物路径列表 */
+export const listenDone = (cb: (files: string[]) => void) =>
+  listen<string[]>("done", (e) => cb(e.payload));
+
+/** 错误 / 取消事件 */
+export const listenError = (cb: (text: string) => void) =>
+  listen<string>("error", (e) => cb(e.payload));

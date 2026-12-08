@@ -13,7 +13,7 @@
 | 桌面框架 | Tauri 2 |
 | 后端 | Rust：UVR-rs 推理、进度事件、取消 |
 | 前端 | React 19 + TypeScript + Vite 8 |
-| UI | shadcn/ui（Radix Base）+ Tailwind CSS v4 |
+| UI | Ant Design 6（中文 locale、可换主题） |
 
 ## 引擎与模型
 
@@ -61,9 +61,9 @@ pnpm tauri build    # 打包
 ```
 flake.nix              # devShell：Rust/Node + Tauri Linux 依赖
 src/                   # 前端
-│   ├── App.tsx         # 主界面
+│   ├── App.tsx         # 主界面（设置 / 生成文件 / 分离详情）
 │   ├── lib/tauri.ts    # invoke / 事件封装、进度折算
-│   └── components/ui/  # shadcn 组件
+│   └── main.tsx        # ConfigProvider（中文 + 主题）
 └── src-tauri/
     ├── Cargo.toml
     └── src/
