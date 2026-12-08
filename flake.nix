@@ -24,8 +24,9 @@
           librsvg
           libappindicator-gtk3 # 托盘图标（可选）
 
-          # @tauri-apps/cli 的预编译原生绑定链接了 liblzma
-          xz
+          # Rust 依赖用到的构建期库
+          openssl              # ureq/native-tls（模型下载）
+          xz                   # @tauri-apps/cli 的预编译原生绑定链接了 liblzma
         ];
 
         # 让预编译的 .node 绑定能找到 liblzma
