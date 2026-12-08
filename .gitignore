@@ -1,16 +1,36 @@
-# Rust / Tauri
-node_modules/
-dist/
-src-ui/dist/
+# ---- 前端 / Node ----
+node_modules
+dist
+dist-ssr
+*.local
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ---- 编辑器 ----
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# ---- Rust / Tauri ----
 src-tauri/target/
 src-tauri/gen/
 
-# Nix
+# ---- Nix ----
 .direnv/
 result
 result-*
 
-# 模型与产物
+# ---- 模型与产物 ----
 models/
 *.wav
 *.mp3
