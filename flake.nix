@@ -23,7 +23,13 @@
           libsoup_3
           librsvg
           libappindicator-gtk3 # 托盘图标（可选）
+
+          # @tauri-apps/cli 的预编译原生绑定链接了 liblzma
+          xz
         ];
+
+        # 让预编译的 .node 绑定能找到 liblzma
+        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.xz ];
 
         shellHook = ''
           echo "StemBox-rs 开发环境：rustc $(rustc -V | cut -d' ' -f2) / node $(node -v)"
