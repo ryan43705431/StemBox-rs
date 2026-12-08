@@ -48,6 +48,9 @@ importers:
       '@tauri-apps/cli':
         specifier: ^2
         version: 2.13.0
+      '@tauri-apps/cli-linux-x64-gnu':
+        specifier: ^2.13.0
+        version: 2.13.0
       '@types/react':
         specifier: ^19.1.8
         version: 19.3.3
@@ -1209,7 +1212,6 @@ packages:
     engines: {node: '>= 10'}
     cpu: [x64]
     os: [linux]
-    libc: [glibc]
 
   '@tauri-apps/cli-linux-x64-musl@2.13.0':
     resolution: {integrity: sha512-xbkW27qp9+YrU1pLebEJy300jH9NtUWEAMpMsCYS3KiZ00jv9ui3p26YWINhTgo+Yj53CDTK9B7ROViCKAluqQ==}
@@ -3454,8 +3456,7 @@ snapshots:
   '@tauri-apps/cli-linux-riscv64-gnu@2.13.0':
     optional: true
 
-  '@tauri-apps/cli-linux-x64-gnu@2.13.0':
-    optional: true
+  '@tauri-apps/cli-linux-x64-gnu@2.13.0': {}
 
   '@tauri-apps/cli-linux-x64-musl@2.13.0':
     optional: true
