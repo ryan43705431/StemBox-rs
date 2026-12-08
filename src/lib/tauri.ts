@@ -33,16 +33,12 @@ export const pickOutputDir = () => invoke<string>("pick_output_dir");
 
 /** 把 FileProgress 折算成 0-100 */
 export function percentOf(p: Progress): number {
-  if (p.total > 0 && p.windows_total > 0) {
-    return Math.min(
-      100,
-      Math.round(((p.windows_completed * p.total + p.completed) / (p.windows_total * p.total)) * 100),
-    );
-  }
-  if (p.total > 0) return Math.min(100, Math.round((p.completed / p.total) * 100));
+  // VR 模型按窗口上报（completed == windows_completed，total == windows_total）；
+  // RoFormer 按 chunk 上报。两者取「占比大」的那个口径。
   if (p.windows_total > 0) {
     return Math.min(100, Math.round((p.windows_completed / p.windows_total) * 100));
   }
+  if (p.total > 0) return Math.min(100, Math.round((p.completed / p.total) * 100));
   return 0;
 }
 

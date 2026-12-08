@@ -35,3 +35,9 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# dev 构建默认是未优化的，burn/gemm 这类数值计算会慢 10~50 倍（实测 4.8 分钟音频要跑几小时）。
+# 打开优化并关掉 debug 断言，让 `pnpm tauri dev` 也能实际使用。
+[profile.dev]
+opt-level = 2
+debug-assertions = false

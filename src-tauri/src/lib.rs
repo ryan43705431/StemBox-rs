@@ -79,7 +79,15 @@ async fn separate(
     if !input_path.is_file() {
         return Err("输入文件不存在".into());
     }
-    let out_dir = PathBuf::from(&output_dir);
+    // 输出目录留空时，默认与输入文件同目录
+    let out_dir = if output_dir.trim().is_empty() {
+        input_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."))
+    } else {
+        PathBuf::from(&output_dir)
+    };
 
     // 准备权重（可能触发下载）：await 在 Tauri 运行时上，不阻塞
     let weights = match engine::ensure_model(&model_key).await {
