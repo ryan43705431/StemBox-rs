@@ -32,6 +32,11 @@
         # 让预编译的 .node 绑定能找到 liblzma
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.xz ];
 
+        # rfd/GTK 的文件对话框要读 org.gtk.Settings.FileChooser，
+        # NixOS 下必须显式指到 gtk3 自带的 schema 目录（否则 GLib 直接 abort）
+        GSETTINGS_SCHEMA_DIR =
+          "${pkgs.gtk3}/share/gsettings-schemas/gtk+3-${pkgs.gtk3.version}/glib-2.0/schemas";
+
         shellHook = ''
           echo "StemBox-rs 开发环境：rustc $(rustc -V | cut -d' ' -f2) / node $(node -v)"
         '';
