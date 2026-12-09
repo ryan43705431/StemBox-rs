@@ -20,6 +20,24 @@ pub fn models_dir() -> PathBuf {
     home.join(".local/share/StemBox/models")
 }
 
+pub fn sessions_dir() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    home.join(".cache/StemBox/sessions")
+}
+
+/// 新建一个会话目录（存放本轮分离产物，试听后再导出）
+pub fn create_session() -> Result<PathBuf> {
+    let base = sessions_dir();
+    std::fs::create_dir_all(&base).context("无法创建会话目录")?;
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .context("系统时间异常")?
+        .as_millis();
+    let dir = base.join(id.to_string());
+    std::fs::create_dir_all(&dir).context("无法创建会话目录")?;
+    Ok(dir)
+}
+
 pub fn model_info(key: &str) -> Result<ModelInfo> {
     ModelInfo::from_key(key).with_context(|| format!("未知模型：{key}"))
 }

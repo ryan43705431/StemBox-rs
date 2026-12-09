@@ -8,7 +8,9 @@ export interface ModelInfo {
   available: boolean;
 }
 
+/** 单个文件在处理过程中的进度 */
 export interface Progress {
+  file: string;
   stage: string;
   completed: number;
   total: number;
@@ -16,25 +18,45 @@ export interface Progress {
   windows_total: number;
 }
 
+export interface FileDone {
+  file: string;
+  outputs: string[];
+}
+
+export interface FileError {
+  file: string;
+  message: string;
+}
+
+export interface AllDone {
+  session_id: string;
+  outputs: string[];
+}
+
 export const listModels = () => invoke<ModelInfo[]>("models");
 
 export const prepareModel = (key: string) => invoke<string>("prepare_model", { key });
 
-export const separate = (
-  input: string,
-  outputDir: string,
-  modelKey: string,
-) => invoke<void>("separate", { input, outputDir, modelKey });
+/** 多选音频文件 */
+export const pickAudios = () => invoke<string[]>("pick_audios");
+
+export const pickOutputDir = () => invoke<string>("pick_output_dir");
+
+/** 批量分离，返回会话 id */
+export const separate = (inputs: string[], modelKey: string) =>
+  invoke<string>("separate", { inputs, modelKey });
 
 export const cancel = () => invoke<void>("cancel");
 
-export const pickAudio = () => invoke<string>("pick_audio");
-export const pickOutputDir = () => invoke<string>("pick_output_dir");
+/** 把会话产物导出到用户目录 */
+export const exportSession = (sessionId: string, targetDir: string) =>
+  invoke<string[]>("export", { sessionId, targetDir });
+
+/** 清理会话临时目录 */
+export const discard = (sessionId: string) => invoke<void>("discard", { sessionId });
 
 /** 把 FileProgress 折算成 0-100 */
 export function percentOf(p: Progress): number {
-  // VR 模型按窗口上报（completed == windows_completed，total == windows_total）；
-  // RoFormer 按 chunk 上报。两者取「占比大」的那个口径。
   if (p.windows_total > 0) {
     return Math.min(100, Math.round((p.windows_completed / p.windows_total) * 100));
   }
@@ -52,16 +74,18 @@ export const STAGE_LABELS: Record<string, string> = {
   Complete: "完成",
 };
 
-export { listen };
-
-/** 进度事件 */
 export const listenProgress = (cb: (p: Progress) => void) =>
   listen<Progress>("progress", (e) => cb(e.payload));
 
-/** 完成事件：产物路径列表 */
-export const listenDone = (cb: (files: string[]) => void) =>
-  listen<string[]>("done", (e) => cb(e.payload));
+export const listenFileDone = (cb: (d: FileDone) => void) =>
+  listen<FileDone>("file-done", (e) => cb(e.payload));
 
-/** 错误 / 取消事件 */
+export const listenFileError = (cb: (d: FileError) => void) =>
+  listen<FileError>("file-error", (e) => cb(e.payload));
+
+export const listenAllDone = (cb: (d: AllDone) => void) =>
+  listen<AllDone>("all-done", (e) => cb(e.payload));
+
+/** 全局错误（权重下载失败等） */
 export const listenError = (cb: (text: string) => void) =>
   listen<string>("error", (e) => cb(e.payload));

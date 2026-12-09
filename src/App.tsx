@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   App as AntdApp,
   Badge,
   Button,
   Card,
-  Descriptions,
   Empty,
   Flex,
   Input,
@@ -13,30 +12,34 @@ import {
   Select,
   Space,
   Tag,
-  Tooltip,
   Typography,
 } from "antd";
-import { FolderOpenOutlined, PlayCircleOutlined } from "@ant-design/icons";
+import { DeleteOutlined, FolderOpenOutlined, PlayCircleOutlined, PlusOutlined } from "@ant-design/icons";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { openPath } from "@tauri-apps/plugin-opener";
 
 import {
   cancel,
-  listenDone,
+  discard,
+  exportSession,
+  listenAllDone,
   listenError,
+  listenFileDone,
+  listenFileError,
   listenProgress,
   listModels,
   percentOf,
-  pickAudio,
+  pickAudios,
   pickOutputDir,
   prepareModel,
   separate,
   STAGE_LABELS,
+  type FileDone,
   type ModelInfo,
+  type Progress as ProgressEvent,
 } from "@/lib/tauri";
 
 const { Text, Title } = Typography;
-
-type Status = "idle" | "running" | "done" | "error";
 
 /** 模型的一句话介绍 */
 const MODEL_DESCRIPTIONS: Record<string, string> = {
@@ -45,121 +48,196 @@ const MODEL_DESCRIPTIONS: Record<string, string> = {
   deecho: "去回声、去混响",
 };
 
-function formatDuration(totalSeconds: number): string {
-  const s = Math.max(0, Math.round(totalSeconds));
-  const m = Math.floor(s / 60);
-  const rest = s % 60;
-  return `${String(m).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
+const CARD_SHADOW = "0 1px 2px rgba(0,0,0,0.04), 0 4px 16px rgba(15,23,42,0.06)";
+
+type TaskStatus = "pending" | "running" | "done" | "error";
+
+interface Task {
+  path: string;
+  name: string;
+  status: TaskStatus;
+  stage: string;
+  percent: number;
+  outputs: string[];
+  message?: string;
 }
 
-const STATUS_META: Record<Status, { badge: "default" | "processing" | "success" | "error"; label: string }> = {
-  idle: { badge: "default", label: "就绪" },
-  running: { badge: "processing", label: "分离中" },
-  done: { badge: "success", label: "完成" },
-  error: { badge: "error", label: "失败" },
+const STATUS_BADGE: Record<TaskStatus, "default" | "processing" | "success" | "error"> = {
+  pending: "default",
+  running: "processing",
+  done: "success",
+  error: "error",
 };
 
-const CARD_SHADOW = "0 1px 2px rgba(0,0,0,0.04), 0 4px 16px rgba(15,23,42,0.06)";
+const basename = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 export default function App() {
   const { message } = AntdApp.useApp();
+  const audioRef = useRef<HTMLAudioElement>(null);
 
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelKey, setModelKey] = useState("5hp");
-  const [inputPath, setInputPath] = useState("");
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
   const [outputDir, setOutputDir] = useState("");
-  const [status, setStatus] = useState<Status>("idle");
-  const [stage, setStage] = useState("就绪");
-  const [percent, setPercent] = useState(0);
-  const [results, setResults] = useState<string[]>([]);
-  const [elapsed, setElapsed] = useState(0);
-  const [totalSeconds, setTotalSeconds] = useState<number | null>(null);
+  const [exported, setExported] = useState<string[]>([]);
+  const [audio, setAudio] = useState<{ path: string; name: string } | null>(null);
 
-  const startedAt = useRef<number>(0);
-  const timer = useRef<number | null>(null);
-
-  const selected = useMemo(
-    () => models.find((m) => m.key === modelKey),
-    [models, modelKey],
-  );
-
-  const running = status === "running";
-
-  const stopTimer = useCallback(() => {
-    if (timer.current !== null) {
-      window.clearInterval(timer.current);
-      timer.current = null;
-    }
+  const patchTask = useCallback((name: string, patch: Partial<Task>) => {
+    setTasks((list) => list.map((t) => (t.name === name ? { ...t, ...patch } : t)));
   }, []);
 
-  const startTimer = useCallback(() => {
-    stopTimer();
-    startedAt.current = Date.now();
-    setElapsed(0);
-    timer.current = window.setInterval(() => {
-      setElapsed((Date.now() - startedAt.current) / 1000);
-    }, 250);
-  }, [stopTimer]);
+  useEffect(() => {
+    listModels().then(setModels).catch((e) => message.error(`读取模型失败：${e}`));
+  }, [message]);
 
   useEffect(() => {
-    listModels()
-      .then(setModels)
-      .catch((e) => message.error(`读取模型失败：${e}`));
-    return stopTimer;
-  }, [message, stopTimer]);
-
-  useEffect(() => {
-    const unProgress = listenProgress((p) => {
-      setPercent(percentOf(p));
-      setStage(STAGE_LABELS[p.stage] ?? p.stage);
-    });
-    const unDone = listenDone((files) => {
-      stopTimer();
-      setResults(files);
-      setTotalSeconds((Date.now() - startedAt.current) / 1000);
-      setStatus("done");
-      setStage("完成");
-      setPercent(100);
+    const unProgress = listenProgress((p: ProgressEvent) =>
+      patchTask(p.file, {
+        status: "running",
+        stage: STAGE_LABELS[p.stage] ?? p.stage,
+        percent: percentOf(p),
+      }),
+    );
+    const unFileDone = listenFileDone((d: FileDone) =>
+      patchTask(d.file, { status: "done", stage: "完成", percent: 100, outputs: d.outputs }),
+    );
+    const unFileError = listenFileError((d) =>
+      patchTask(d.file, { status: "error", stage: "失败", message: d.message }),
+    );
+    const unAllDone = listenAllDone((d) => {
+      setRunning(false);
+      setSessionId(d.session_id);
     });
     const unError = listenError((text) => {
-      stopTimer();
-      setStatus("error");
-      setStage(text === "已取消" ? "已取消" : "失败");
+      setRunning(false);
+      message.error(text);
     });
     return () => {
       unProgress.then((f) => f());
-      unDone.then((f) => f());
+      unFileDone.then((f) => f());
+      unFileError.then((f) => f());
+      unAllDone.then((f) => f());
       unError.then((f) => f());
     };
-  }, [message, stopTimer]);
+  }, [message, patchTask]);
 
-  async function onStart() {
-    if (!inputPath) {
-      message.warning("请先选择音频文件");
-      return;
-    }
-    setStatus("running");
-    setPercent(0);
-    setStage("准备中");
-    setResults([]);
-    setTotalSeconds(null);
-    startTimer();
+  useEffect(() => {
+    if (audio && audioRef.current) audioRef.current.play().catch(() => {});
+  }, [audio]);
+
+  async function onAddFiles() {
     try {
-      await prepareModel(modelKey);
-      await separate(inputPath, outputDir, modelKey);
+      const paths = await pickAudios();
+      if (!paths.length) return;
+      setTasks((list) => {
+        const existing = new Set(list.map((t) => t.path));
+        return [
+          ...list,
+          ...paths
+            .filter((p) => !existing.has(p))
+            .map((p) => ({
+              path: p,
+              name: basename(p),
+              status: "pending" as TaskStatus,
+              stage: "待处理",
+              percent: 0,
+              outputs: [] as string[],
+            })),
+        ];
+      });
     } catch (e) {
-      stopTimer();
-      setStatus("error");
       message.error(String(e));
     }
   }
 
-  const meta = STATUS_META[status];
-  const inputName = inputPath.split(/[\\/]/).pop() ?? "";
+  async function onStart() {
+    if (!tasks.length) {
+      message.warning("请先添加音频文件");
+      return;
+    }
+    setExported([]);
+    setSessionId(null);
+    setTasks((list) =>
+      list.map((t) => ({
+        ...t,
+        status: "pending" as TaskStatus,
+        stage: "排队中",
+        percent: 0,
+        outputs: [],
+        message: undefined,
+      })),
+    );
+    setRunning(true);
+    try {
+      await prepareModel(modelKey);
+      const id = await separate(tasks.map((t) => t.path), modelKey);
+      setSessionId(id);
+    } catch (e) {
+      setRunning(false);
+      message.error(String(e));
+    }
+  }
+
+  async function onExport() {
+    if (!sessionId) return message.warning("还没有可导出的结果");
+    if (!outputDir) return message.warning("请先选择输出目录");
+    try {
+      const files = await exportSession(sessionId, outputDir);
+      setExported(files);
+      message.success(`已导出 ${files.length} 个文件`);
+    } catch (e) {
+      message.error(String(e));
+    }
+  }
+
+  async function onDiscard() {
+    if (sessionId) {
+      try {
+        await discard(sessionId);
+      } catch {
+        /* 会话可能已清理 */
+      }
+    }
+    setSessionId(null);
+    setTasks([]);
+    setExported([]);
+    setAudio(null);
+  }
+
+  const outputs = tasks.flatMap((t) =>
+    t.outputs.map((path) => ({ path, name: basename(path), task: t.name })),
+  );
+  const doneCount = tasks.filter((t) => t.status === "done").length;
+
+  const card = (
+    step: string,
+    title: string,
+    extra: ReactNode,
+    style: CSSProperties,
+    body: ReactNode,
+  ) => (
+    <Card
+      size="small"
+      title={
+        <Flex align="center" gap={8}>
+          <Tag color="blue" style={{ margin: 0 }}>
+            {step}
+          </Tag>
+          <Text strong>{title}</Text>
+          {extra}
+        </Flex>
+      }
+      style={{ display: "flex", flexDirection: "column", boxShadow: CARD_SHADOW, ...style }}
+      styles={{ body: { flex: 1, minHeight: 0, overflow: "auto" } }}
+    >
+      {body}
+    </Card>
+  );
 
   return (
     <div style={{ height: "100vh", display: "flex", flexDirection: "column", background: "#f5f6f8" }}>
-      {/* 顶栏 */}
       <header
         style={{
           height: 52,
@@ -178,211 +256,288 @@ export default function App() {
         <Tag color="blue" style={{ margin: 0 }}>
           v0.1.0 · UVR
         </Tag>
+        <div style={{ flex: 1 }} />
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          {tasks.length} 个文件 · 已完成 {doneCount}
+          {tasks.length > 0 && (
+            <Button type="link" size="small" onClick={onDiscard}>
+              清空
+            </Button>
+          )}
+        </Text>
       </header>
 
-      {/* 主体：铺满剩余高度 */}
       <div
         style={{
           flex: 1,
           minHeight: 0,
           display: "flex",
+          flexDirection: "column",
           gap: 16,
           padding: 16,
         }}
       >
-        {/* 左：分离设置 */}
-        <Card
-          title="分离设置"
-          size="small"
-          styles={{
-            body: { display: "flex", flexDirection: "column", gap: 16, overflow: "auto" },
-          }}
-          style={{
-            width: 340,
-            flexShrink: 0,
-            display: "flex",
-            flexDirection: "column",
-            boxShadow: CARD_SHADOW,
-          }}
-        >
-          <div>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              输入音频
-            </Text>
-            <Space.Compact style={{ width: "100%", marginTop: 6 }}>
-              <Input value={inputPath} readOnly placeholder="未选择文件" title={inputPath} />
-              <Button onClick={async () => setInputPath(await pickAudio())}>选择</Button>
-            </Space.Compact>
-          </div>
-
-          <div>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              输出目录
-            </Text>
-            <Space.Compact style={{ width: "100%", marginTop: 6 }}>
-              <Input
-                value={outputDir}
-                placeholder="默认与输入同目录"
-                title={outputDir}
-                onChange={(e) => setOutputDir(e.target.value)}
-              />
-              <Button onClick={async () => setOutputDir(await pickOutputDir())}>选择</Button>
-            </Space.Compact>
-          </div>
-
-          <div>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              模型
-            </Text>
-            <Select
-              value={modelKey}
-              disabled={running}
-              style={{ width: "100%", marginTop: 6 }}
-              onChange={setModelKey}
-              options={models.map((m) => ({
-                value: m.key,
-                label: (
-                  <div style={{ lineHeight: 1.35, padding: "2px 0" }}>
-                    <div>
-                      {m.label}
-                      <Text type="secondary" style={{ fontSize: 12 }}>
-                        {" "}
-                        {m.size_mb} MB
-                      </Text>
-                    </div>
-                    <div style={{ color: "#8c8c8c", fontSize: 12 }}>
-                      {MODEL_DESCRIPTIONS[m.key] ?? ""}
-                    </div>
-                  </div>
-                ) as ReactNode,
-              }))}
-            />
-            <div style={{ marginTop: 6, fontSize: 12, color: "#8c8c8c" }}>
-              {selected
-                ? MODEL_DESCRIPTIONS[selected.key] ?? ""
-                : ""}
-              {selected && !selected.available
-                ? `（首次使用会自动下载 ${selected.size_mb} MB）`
-                : ""}
-            </div>
-          </div>
-
-          <div style={{ marginTop: "auto", display: "flex", gap: 8 }}>
-            <Button type="primary" block disabled={running} onClick={onStart}>
-              开始分离
-            </Button>
-            <Button
-              disabled={!running}
-              onClick={() => {
-                cancel();
-                setStage("正在取消…");
-              }}
-            >
-              取消
-            </Button>
-          </div>
-        </Card>
-
-        {/* 右：结果 + 详情 */}
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 16 }}>
-          <Card
-            title="生成文件"
-            size="small"
-            style={{
-              flex: 1,
-              minHeight: 0,
-              display: "flex",
-              flexDirection: "column",
-              boxShadow: CARD_SHADOW,
-            }}
-            styles={{ body: { flex: 1, minHeight: 0, overflow: "auto" } }}
-          >
-            {results.length === 0 ? (
+        {/* 第一行：① 选择音频 ｜ ② 去伴奏处理 */}
+        <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 16 }}>
+          {card(
+            "1",
+            "选择音频",
+            <Button type="primary" size="small" icon={<PlusOutlined />} onClick={onAddFiles}>
+              添加文件
+            </Button>,
+            { width: 340, flexShrink: 0 },
+            tasks.length === 0 ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="还没有产物"
-                style={{ margin: "auto", padding: "32px 0" }}
+                description="还没有音频，点右上角添加"
+                style={{ margin: "auto", padding: "24px 0" }}
               />
             ) : (
               <List
                 size="small"
-                dataSource={results}
-                renderItem={(path) => (
+                dataSource={tasks}
+                renderItem={(t) => (
                   <List.Item
                     actions={[
-                      <Tooltip title="即将支持" key="play">
+                      <Button
+                        type="text"
+                        size="small"
+                        danger
+                        icon={<DeleteOutlined />}
+                        key="del"
+                        onClick={() =>
+                          setTasks((list) => list.filter((x) => x.name !== t.name))
+                        }
+                      />,
+                    ]}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <Text ellipsis={{ tooltip: t.path }} style={{ fontSize: 13 }}>
+                        {t.name}
+                      </Text>
+                    </div>
+                  </List.Item>
+                )}
+              />
+            ),
+          )}
+
+          {card(
+            "2",
+            "去伴奏处理",
+            <Flex gap={8} style={{ marginLeft: "auto" }}>
+              <Select
+                value={modelKey}
+                disabled={running}
+                style={{ width: 250 }}
+                onChange={setModelKey}
+                options={models.map((m) => ({
+                  value: m.key,
+                  label: (
+                    <div style={{ lineHeight: 1.35, padding: "2px 0" }}>
+                      <div>
+                        {m.label}
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          {" "}
+                          {m.size_mb} MB
+                        </Text>
+                      </div>
+                      <div style={{ color: "#8c8c8c", fontSize: 12 }}>
+                        {MODEL_DESCRIPTIONS[m.key] ?? ""}
+                      </div>
+                    </div>
+                  ) as ReactNode,
+                }))}
+              />
+              <Button type="primary" disabled={running || tasks.length === 0} onClick={onStart}>
+                开始处理
+              </Button>
+              <Button disabled={!running} onClick={cancel}>
+                取消
+              </Button>
+            </Flex>,
+            { flex: 1, minWidth: 0 },
+            tasks.length === 0 ? (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="处理队列会显示在这里"
+                style={{ margin: "auto", padding: "24px 0" }}
+              />
+            ) : (
+              <List
+                size="small"
+                dataSource={tasks}
+                renderItem={(t) => (
+                  <List.Item>
+                    <div style={{ width: "100%", minWidth: 0 }}>
+                      <Flex align="center" gap={8}>
+                        <Badge status={STATUS_BADGE[t.status]} />
+                        <Text ellipsis={{ tooltip: t.path }} style={{ fontSize: 13 }}>
+                          {t.name}
+                        </Text>
+                        <div style={{ flex: 1 }} />
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          {t.status === "error" ? t.message ?? "失败" : t.stage}
+                        </Text>
+                        <Text style={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
+                          {t.status === "done" || t.status === "error" ? "" : `${t.percent}%`}
+                        </Text>
+                      </Flex>
+                      {t.status === "running" && (
+                        <Progress percent={t.percent} size="small" status="active" showInfo={false} />
+                      )}
+                    </div>
+                  </List.Item>
+                )}
+              />
+            ),
+          )}
+        </div>
+
+        {/* 第二行：③ 试听 ｜ ④ 输出 */}
+        <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 16 }}>
+          {card(
+            "3",
+            "试听输出结果",
+            <Text type="secondary" style={{ fontSize: 12, marginLeft: "auto" }}>
+              {outputs.length} 个产物
+            </Text>,
+            { flex: 1, minWidth: 0 },
+            <>
+              {audio && (
+                <div
+                  style={{
+                    marginBottom: 12,
+                    padding: "8px 12px",
+                    background: "#fafafa",
+                    border: "1px solid #eceef2",
+                    borderRadius: 8,
+                  }}
+                >
+                  <Text
+                    type="secondary"
+                    ellipsis={{ tooltip: audio.name }}
+                    style={{ fontSize: 12, display: "block", marginBottom: 2 }}
+                  >
+                    {audio.name}
+                  </Text>
+                  <audio
+                    ref={audioRef}
+                    src={convertFileSrc(audio.path)}
+                    controls
+                    style={{ width: "100%", height: 36 }}
+                  />
+                </div>
+              )}
+              {outputs.length === 0 ? (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="处理完成后可在这里试听"
+                  style={{ margin: "auto", padding: "24px 0" }}
+                />
+              ) : (
+                <List
+                  size="small"
+                  dataSource={outputs}
+                  renderItem={(o) => (
+                    <List.Item
+                      actions={[
                         <Button
                           type="text"
                           size="small"
                           icon={<PlayCircleOutlined />}
-                          disabled
+                          key="play"
+                          onClick={() => setAudio({ path: o.path, name: o.name })}
                         >
-                          播放
-                        </Button>
-                      </Tooltip>,
-                      <Button
-                        type="text"
-                        size="small"
-                        icon={<FolderOpenOutlined />}
-                        key="open"
-                        onClick={() => openPath(path).catch((e) => message.error(String(e)))}
-                      >
-                        打开
-                      </Button>,
-                    ]}
-                  >
-                    <Text style={{ fontSize: 13 }} ellipsis={{ tooltip: path }}>
-                      {path.split(/[\\/]/).pop()}
-                    </Text>
-                  </List.Item>
-                )}
-              />
-            )}
-          </Card>
+                          试听
+                        </Button>,
+                      ]}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <Text ellipsis={{ tooltip: o.path }} style={{ fontSize: 13 }}>
+                          {o.name}
+                        </Text>
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          {" "}
+                          ← {o.task}
+                        </Text>
+                      </div>
+                    </List.Item>
+                  )}
+                />
+              )}
+            </>,
+          )}
 
-          <Card
-            title="分离详情"
-            size="small"
-            style={{ flexShrink: 0, boxShadow: CARD_SHADOW }}
-          >
-            <Flex align="center" gap={12} style={{ marginBottom: 12 }}>
-              <Badge status={meta.badge} text={<Text strong>{meta.label}</Text>} />
-              <Text type="secondary" style={{ fontSize: 13 }}>
-                {stage}
-              </Text>
-              <div style={{ flex: 1 }} />
-              <Text strong style={{ fontSize: 15, fontVariantNumeric: "tabular-nums" }}>
-                {percent}%
-              </Text>
-            </Flex>
-
-            <Progress
-              percent={percent}
-              status={status === "error" ? "exception" : running ? "active" : "normal"}
-            />
-
-            <Descriptions
+          {card(
+            "4",
+            "选择输出路径并输出",
+            <Button
+              type="primary"
               size="small"
-              column={2}
-              style={{ marginTop: 16 }}
-              items={[
-                { key: "model", label: "模型", children: selected?.label ?? modelKey },
-                {
-                  key: "time",
-                  label: running ? "已用时间" : "总耗时",
-                  children: formatDuration(running ? elapsed : (totalSeconds ?? elapsed)),
-                },
-                { key: "input", label: "输入", children: inputName || "—" },
-                {
-                  key: "output",
-                  label: "输出目录",
-                  children: outputDir || "与输入同目录",
-                },
-                { key: "count", label: "产物数量", children: `${results.length} 个` },
-                { key: "engine", label: "引擎", children: "UVR-rs" },
-              ]}
-            />
-          </Card>
+              disabled={!sessionId || running}
+              onClick={onExport}
+            >
+              导出
+            </Button>,
+            { width: 340, flexShrink: 0 },
+            <>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                输出目录
+              </Text>
+              <Space.Compact style={{ width: "100%", marginTop: 6 }}>
+                <Input
+                  value={outputDir}
+                  placeholder="未选择（必选）"
+                  title={outputDir}
+                  onChange={(e) => setOutputDir(e.target.value)}
+                />
+                <Button
+                  onClick={async () => {
+                    try {
+                      setOutputDir(await pickOutputDir());
+                    } catch (e) {
+                      message.error(String(e));
+                    }
+                  }}
+                >
+                  选择
+                </Button>
+              </Space.Compact>
+
+              <div style={{ marginTop: 16 }}>
+                {exported.length === 0 ? (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    处理完成后点「导出」，产物会复制到所选目录。
+                  </Text>
+                ) : (
+                  <List
+                    size="small"
+                    dataSource={exported}
+                    renderItem={(p) => (
+                      <List.Item
+                        actions={[
+                          <Button
+                            type="text"
+                            size="small"
+                            icon={<FolderOpenOutlined />}
+                            key="open"
+                            onClick={() => openPath(p).catch((e) => message.error(String(e)))}
+                          >
+                            打开
+                          </Button>,
+                        ]}
+                      >
+                        <Text ellipsis={{ tooltip: p }} style={{ fontSize: 12 }}>
+                          {basename(p)}
+                        </Text>
+                      </List.Item>
+                    )}
+                  />
+                )}
+              </div>
+            </>,
+          )}
         </div>
       </div>
     </div>
